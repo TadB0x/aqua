@@ -6,6 +6,12 @@ Open a music folder to browse its audio and subfolders. A UTF-8 sidecar such as 
 
 The preview requires Android 8.0 or newer. Playback is tied to the activity, and this version focuses on local files and in-app controls.
 
+## Telegram downloads
+
+Start Shizuku 13 or newer, open Aqua, tap **Telegram**, and grant access when prompted. Aqua searches for audio and matching LRC files in the shared storage folders of Telegram's web and Play Store editions. Select a track to play the original file in place. Tap **Telegram** again to rescan after downloading more music, or tap **Folder** to switch back to a regular music folder.
+
+The source covers the Telegram package folders under Android/data and Android/media, plus the legacy Telegram and Download/Telegram folders. Available files depend on the device and the Shizuku session's access. Telegram's private internal storage is outside the scanner's scope.
+
 ## Build
 
 With JDK 17, Gradle 8.9, and Android SDK platform 35 installed, run `gradle -p android assembleDebug` from the repository root. The result is a debug-signed APK. The Android APK GitHub workflow builds and uploads it on pushes to the `android` branch.

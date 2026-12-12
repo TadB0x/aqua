@@ -10,7 +10,7 @@ The preview requires Android 8.0 or newer. Playback is tied to the activity, and
 
 Start Shizuku 13 or newer, open Aqua, tap **Telegram**, and grant access when prompted. Aqua searches for audio and matching LRC files in the shared storage folders of Telegram's web and Play Store editions. Select a track to play the original file in place. Tap **Telegram** again to rescan after downloading more music, or tap **Folder** to switch back to a regular music folder.
 
-The source covers the Telegram package folders under Android/data and Android/media, plus the legacy Telegram and Download/Telegram folders. Available files depend on the device and the Shizuku session's access. Telegram's private internal storage is outside the scanner's scope.
+The source covers the Telegram package folders under Android/data and Android/media, plus the legacy Telegram and Download/Telegram folders. Start Shizuku in root mode on a rooted device to include the Telegram web edition's private cache for your Android profile. Aqua reads playable local audio from that cache on demand without writing a copy. This covers recognized audio files and some extensionless audio with detectable headers. Encrypted cache entries and incomplete downloads require Telegram.
 
 ## Build
 

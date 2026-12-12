@@ -82,7 +82,7 @@ public final class AquaActivity extends Activity {
         heading.addView(button("Folder",this::pick));
         heading.addView(button("Telegram",this::openTelegram)); root.addView(heading);
         serviceArgs = new Shizuku.UserServiceArgs(new ComponentName(this,TelegramFiles.class))
-            .processNameSuffix("telegram_files").daemon(false).version(1);
+            .processNameSuffix("telegram_files").daemon(false).version(2);
         Shizuku.addRequestPermissionResultListener(permission);
         library=column(); root.addView(library,new LinearLayout.LayoutParams(-1,0,1));
         status=text("Open a music folder to start",14,MUTED); library.addView(status);
@@ -281,6 +281,10 @@ public final class AquaActivity extends Activity {
         pendingTelegram=false;
         int ticket=++scanGeneration;
         ITelegramFiles service=telegram;
+        boolean rootBacked;
+        try { rootBacked=Shizuku.getUid()==0; }
+        catch (RuntimeException error) { rootBacked=false; }
+        final boolean canScanPrivate=rootBacked;
         status.setText("Scanning Telegram downloads…");
         files.execute(()->{
             try {
@@ -293,23 +297,22 @@ public final class AquaActivity extends Activity {
                     if (page.length==0) break;
                     for (String path:page) {
                         int slash=path.lastIndexOf('/'), dot=path.lastIndexOf('.');
-                        if (dot<=slash) continue;
-                        String key=path.substring(0,dot).toLowerCase(Locale.ROOT);
-                        if (path.substring(dot+1).equalsIgnoreCase("lrc")) lyrics.put(key,path);
-                        else found.add(new Track(path,path.substring(slash+1,dot),key));
+                        int end=dot>slash ? dot : path.length();
+                        String key=path.substring(0,end).toLowerCase(Locale.ROOT);
+                        if (dot>slash && path.substring(dot+1).equalsIgnoreCase("lrc")) lyrics.put(key,path);
+                        else found.add(new Track(path,path.substring(slash+1,end),key));
                     }
                     offset+=page.length;
                 }
                 found.sort(Comparator.comparing(track->track.name,String.CASE_INSENSITIVE_ORDER));
                 runOnUiThread(()->{
                     if (ticket!=scanGeneration || isDestroyed()) return;
-                    if (total<0) {
-                        status.setText("Telegram folders are unavailable to Shizuku on this device.");
-                        return;
-                    }
                     useLibrary(found);
                     sidecars.clear(); telegramSidecars.clear(); telegramSidecars.putAll(lyrics);
-                    if (found.isEmpty()) status.setText("No downloaded audio found in Telegram’s shared folders.");
+                    if (found.isEmpty() && !canScanPrivate)
+                        status.setText("No shared audio found. Start Shizuku with root to scan the private cache.");
+                    else if (total<0) status.setText("Telegram folders are unavailable to Shizuku on this device.");
+                    else if (found.isEmpty()) status.setText("No playable Telegram downloads found.");
                 });
             } catch (IOException | RemoteException | RuntimeException error) {
                 runOnUiThread(()->{
@@ -331,6 +334,7 @@ public final class AquaActivity extends Activity {
     }
 
     private InputStream openInput(Uri uri, String path) throws IOException {
+        if (path!=null && TelegramFiles.privatePath(path)) return new PrivateCacheSource(telegram,path).stream();
         return path!=null ? new ParcelFileDescriptor.AutoCloseInputStream(openTelegramFile(path))
             : getContentResolver().openInputStream(uri);
     }
@@ -382,7 +386,11 @@ public final class AquaActivity extends Activity {
             player.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
             if (track.remotePath==null) player.setDataSource(this,track.uri);
-            else try (ParcelFileDescriptor descriptor=openTelegramFile(track.remotePath)) {
+            else if (TelegramFiles.privatePath(track.remotePath)) {
+                PrivateCacheSource source=new PrivateCacheSource(telegram,track.remotePath);
+                try { player.setDataSource(source); }
+                catch (RuntimeException failure) { source.close(); throw failure; }
+            } else try (ParcelFileDescriptor descriptor=openTelegramFile(track.remotePath)) {
                 player.setDataSource(descriptor.getFileDescriptor());
             }
             player.setOnPreparedListener(mp->{ if (mp!=player) return; ready=true; seek.setMax(mp.getDuration()); mp.start(); play.setText("Pause"); });

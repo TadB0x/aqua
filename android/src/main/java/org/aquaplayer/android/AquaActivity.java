@@ -15,13 +15,15 @@ import android.widget.*;
 import java.io.*;
 import java.util.*;
 import java.util.concurrent.*;
+import rikka.shizuku.Shizuku;
 
 public final class AquaActivity extends Activity {
-    private static final int PICK = 1, BG = 0xff101719, INK = 0xffe0efed, AQUA = 0xff72e4dc, MUTED = 0xff9cb3b3;
+    private static final int PICK = 1, SHIZUKU_PERMISSION = 2, BG = 0xff101719, INK = 0xffe0efed, AQUA = 0xff72e4dc, MUTED = 0xff9cb3b3;
     private static final Set<String> AUDIO = new HashSet<>(Arrays.asList("mp3","flac","ogg","opus","wav","m4a","aac","mp4","amr","3gp","mid","midi","webm","mka"));
     private final Handler clock = new Handler(Looper.getMainLooper());
     private final ExecutorService files = Executors.newSingleThreadExecutor();
     private final ArrayList<Track> tracks = new ArrayList<>(), visible = new ArrayList<>();
+    private final Map<String,String> telegramSidecars = new HashMap<>();
     private final Map<String,Uri> sidecars = new HashMap<>();
     private MediaPlayer player;
     private int generation, scanGeneration, selected = -1, paintedCue = -2, paintedLetters = -1;
@@ -39,9 +41,34 @@ public final class AquaActivity extends Activity {
 
     private static final class Track {
         final Uri uri;
-        final String name, key;
-        Track(Uri uri, String name, String key) { this.uri=uri; this.name=name; this.key=key; }
+        final String name, key, remotePath;
+        Track(String path, String name, String key) {
+            uri=null; remotePath=path; this.name=name; this.key=key;
+        }
+        Track(Uri uri, String name, String key) { this.uri=uri; this.name=name; this.key=key; this.remotePath=null; }
     }
+
+    private Shizuku.UserServiceArgs serviceArgs;
+    private volatile ITelegramFiles telegram;
+    private boolean bound, pendingTelegram;
+    private final ServiceConnection connection = new ServiceConnection() {
+        @Override public void onServiceConnected(ComponentName name, IBinder binder) {
+            if (isDestroyed()) return;
+            telegram = ITelegramFiles.Stub.asInterface(binder);
+            if (pendingTelegram) scanTelegram();
+        }
+        @Override public void onServiceDisconnected(ComponentName name) {
+            telegram = null;
+            bound = false;
+            if (pendingTelegram) status.setText("Shizuku disconnected. Start it, then tap Telegram.");
+        }
+    };
+
+    private final Shizuku.OnRequestPermissionResultListener permission = (code, result) -> {
+        if (code != SHIZUKU_PERMISSION || isDestroyed()) return;
+        if (result == android.content.pm.PackageManager.PERMISSION_GRANTED) connectTelegram();
+        else status.setText("Shizuku permission declined");
+    };
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -52,7 +79,11 @@ public final class AquaActivity extends Activity {
         setContentView(root);
         LinearLayout heading = new LinearLayout(this);
         TextView title=text("aqua",26,AQUA); heading.addView(title,new LinearLayout.LayoutParams(0,dp(52),1));
-        heading.addView(button("Open folder",this::pick)); root.addView(heading);
+        heading.addView(button("Folder",this::pick));
+        heading.addView(button("Telegram",this::openTelegram)); root.addView(heading);
+        serviceArgs = new Shizuku.UserServiceArgs(new ComponentName(this,TelegramFiles.class))
+            .processNameSuffix("telegram_files").daemon(false).version(1);
+        Shizuku.addRequestPermissionResultListener(permission);
         library=column(); root.addView(library,new LinearLayout.LayoutParams(-1,0,1));
         status=text("Open a music folder to start",14,MUTED); library.addView(status);
         search=new EditText(this);
@@ -151,6 +182,7 @@ public final class AquaActivity extends Activity {
     }
 
     private void scan(Uri folder) {
+        pendingTelegram=false;
         int ticket=++scanGeneration;
         status.setText("Scanning music folder…");
         files.execute(()->{
@@ -185,15 +217,122 @@ public final class AquaActivity extends Activity {
                 found.sort(Comparator.comparing(t->t.name,String.CASE_INSENSITIVE_ORDER));
                 runOnUiThread(()->{
                     if (ticket!=scanGeneration || isDestroyed()) return;
-                    generation++; release(); selected=-1; timed=null; embedded="";
-                    showReader(false); now.setText("Nothing playing"); lyric.setVisibility(View.GONE);
-                    lyricsButton.setEnabled(false); seek.setProgress(0); time.setText("0:00 / 0:00");
-                    tracks.clear(); tracks.addAll(found); sidecars.clear(); sidecars.putAll(lrc); filter();
+                    useLibrary(found);
+                    sidecars.clear(); sidecars.putAll(lrc);
+                    telegramSidecars.clear();
                 });
             } catch (RuntimeException error) {
                 runOnUiThread(()->{ if (ticket==scanGeneration) status.setText("Could not read folder. Open it again to grant access."); });
             }
         });
+    }
+
+    private void useLibrary(List<Track> found) {
+        generation++; release(); selected=-1; timed=null; embedded="";
+        showReader(false); now.setText("Nothing playing"); lyric.setVisibility(View.GONE);
+        lyricsButton.setEnabled(false); seek.setProgress(0); time.setText("0:00 / 0:00");
+        tracks.clear(); tracks.addAll(found); filter();
+    }
+
+    private void openTelegram() {
+        showReader(false);
+        try {
+            if (!Shizuku.pingBinder()) {
+                status.setText("Start Shizuku, then tap Telegram again.");
+                return;
+            }
+            if (Shizuku.getVersion() < 13) {
+                status.setText("Telegram requires Shizuku 13 or newer.");
+                return;
+            }
+            if (Shizuku.checkSelfPermission() != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                Shizuku.requestPermission(SHIZUKU_PERMISSION);
+                return;
+            }
+            connectTelegram();
+        } catch (RuntimeException error) {
+            status.setText("Could not connect to Shizuku. Check its status.");
+        }
+    }
+
+    private void connectTelegram() {
+        pendingTelegram=true;
+        status.setText("Connecting to Shizuku…");
+        if (telegram!=null && telegram.asBinder().isBinderAlive()) {
+            scanTelegram();
+            return;
+        }
+        try {
+            bound=true;
+            Shizuku.bindUserService(serviceArgs,connection);
+            clock.postDelayed(()->{
+                if (pendingTelegram && telegram==null) {
+                    pendingTelegram=false;
+                    status.setText("Shizuku did not connect. Tap Telegram to retry.");
+                }
+            },10000);
+        } catch (RuntimeException error) {
+            bound=pendingTelegram=false;
+            status.setText("Could not start Shizuku’s Telegram reader.");
+        }
+    }
+
+    private void scanTelegram() {
+        pendingTelegram=false;
+        int ticket=++scanGeneration;
+        ITelegramFiles service=telegram;
+        status.setText("Scanning Telegram downloads…");
+        files.execute(()->{
+            try {
+                if (service==null) throw new IOException("Shizuku disconnected");
+                int total=service.scan();
+                ArrayList<Track> found=new ArrayList<>();
+                Map<String,String> lyrics=new HashMap<>();
+                for (int offset=0; offset<total;) {
+                    String[] page=service.page(offset);
+                    if (page.length==0) break;
+                    for (String path:page) {
+                        int slash=path.lastIndexOf('/'), dot=path.lastIndexOf('.');
+                        if (dot<=slash) continue;
+                        String key=path.substring(0,dot).toLowerCase(Locale.ROOT);
+                        if (path.substring(dot+1).equalsIgnoreCase("lrc")) lyrics.put(key,path);
+                        else found.add(new Track(path,path.substring(slash+1,dot),key));
+                    }
+                    offset+=page.length;
+                }
+                found.sort(Comparator.comparing(track->track.name,String.CASE_INSENSITIVE_ORDER));
+                runOnUiThread(()->{
+                    if (ticket!=scanGeneration || isDestroyed()) return;
+                    if (total<0) {
+                        status.setText("Telegram folders are unavailable to Shizuku on this device.");
+                        return;
+                    }
+                    useLibrary(found);
+                    sidecars.clear(); telegramSidecars.clear(); telegramSidecars.putAll(lyrics);
+                    if (found.isEmpty()) status.setText("No downloaded audio found in Telegram’s shared folders.");
+                });
+            } catch (IOException | RemoteException | RuntimeException error) {
+                runOnUiThread(()->{
+                    if (ticket==scanGeneration && !isDestroyed())
+                        status.setText("Could not scan Telegram. Check Shizuku and try again.");
+                });
+            }
+        });
+    }
+
+    private ParcelFileDescriptor openTelegramFile(String path) throws IOException {
+        ITelegramFiles service=telegram;
+        if (service==null) throw new IOException("Shizuku disconnected");
+        try {
+            ParcelFileDescriptor descriptor=service.openFile(path);
+            if (descriptor==null) throw new FileNotFoundException(path);
+            return descriptor;
+        } catch (RemoteException error) { throw new IOException(error); }
+    }
+
+    private InputStream openInput(Uri uri, String path) throws IOException {
+        return path!=null ? new ParcelFileDescriptor.AutoCloseInputStream(openTelegramFile(path))
+            : getContentResolver().openInputStream(uri);
     }
 
     private Track current() { return selected>=0 && selected<tracks.size()?tracks.get(selected):null; }
@@ -216,14 +355,15 @@ public final class AquaActivity extends Activity {
         showReader(false); lyricsButton.setEnabled(false); seek.setProgress(0);
         paintedCue=-2; paintedLetters=-1;
         Uri sidecar=sidecars.get(track.key);
+        String remoteSidecar=telegramSidecars.get(track.key);
         files.execute(()->{
             Lyrics synced=null; String fallback="";
-            if (sidecar!=null) try (InputStream in=getContentResolver().openInputStream(sidecar)) {
+            if (sidecar!=null || remoteSidecar!=null) try (InputStream in=openInput(sidecar,remoteSidecar)) {
                 if (in!=null) synced=Lyrics.parse(in);
             } catch (IOException|SecurityException ignored) { }
             if (synced==null || synced.cues.isEmpty()) {
                 synced=null;
-                try (InputStream in=getContentResolver().openInputStream(track.uri)) {
+                try (InputStream in=openInput(track.uri,track.remotePath)) {
                     if (in!=null) fallback=Lyrics.embedded(in);
                 } catch (IOException|SecurityException ignored) { }
             }
@@ -241,7 +381,10 @@ public final class AquaActivity extends Activity {
             player=new MediaPlayer();
             player.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
-            player.setDataSource(this,track.uri);
+            if (track.remotePath==null) player.setDataSource(this,track.uri);
+            else try (ParcelFileDescriptor descriptor=openTelegramFile(track.remotePath)) {
+                player.setDataSource(descriptor.getFileDescriptor());
+            }
             player.setOnPreparedListener(mp->{ if (mp!=player) return; ready=true; seek.setMax(mp.getDuration()); mp.start(); play.setText("Pause"); });
             player.setOnCompletionListener(mp->{ if (mp==player) step(1,true); });
             player.setOnErrorListener((mp,what,extra)->{ if (mp==player) { release(); now.setText("Cannot play "+track.name); } return true; });
@@ -302,6 +445,11 @@ public final class AquaActivity extends Activity {
     }
     @Override protected void onDestroy() {
         generation++; scanGeneration++; clock.removeCallbacksAndMessages(null);
+        Shizuku.removeRequestPermissionResultListener(permission);
+        if (bound) {
+            try { Shizuku.unbindUserService(serviceArgs,connection,true); }
+            catch (RuntimeException ignored) { }
+        }
         files.shutdownNow(); release(); super.onDestroy();
     }
 }

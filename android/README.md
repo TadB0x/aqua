@@ -8,4 +8,4 @@ The preview requires Android 8.0 or newer. Playback is tied to the activity, and
 
 ## Build
 
-With JDK 17, Gradle 8.9, and Android SDK platform 35 installed, run `gradle -p android assembleDebug` from the repository root. The result is a debug-signed APK. The Android APK GitHub workflow builds and uploads it on pushes to the `android` branch. Configure `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` as a repository Actions secret to enable the Claude Code build step on trusted branch runs.
+With JDK 17, Gradle 8.9, and Android SDK platform 35 installed, run `gradle -p android assembleDebug` from the repository root. The result is a debug-signed APK. The Android APK GitHub workflow builds and uploads it on pushes to the `android` branch.

@@ -1,0 +1,56 @@
+name: Android APK
+on:
+  push:
+    branches: [android]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Install SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Check Claude authentication
+        id: claude
+        env:
+          CLAUDE_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          if [[ -n "$CLAUDE_KEY" || -n "$CLAUDE_TOKEN" ]]; then
+            echo 'enabled=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '::notice::Claude authentication is unavailable. Running the Gradle build directly.'
+          fi
+      - name: Build with Claude Code
+        if: steps.claude.outputs.enabled == 'true'
+        uses: anthropics/claude-code-action/base-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: Run gradle -p android --no-daemon assembleDebug. Report the compilation result. Do not edit any files.
+          claude_args: '--max-turns 4 --tools Bash --allowedTools "Bash(gradle -p android --no-daemon assembleDebug)"'
+      - name: Build directly
+        if: steps.claude.outputs.enabled != 'true'
+        run: gradle -p android --no-daemon assembleDebug
+      - name: Verify signed APK
+        run: |
+          APK=$(find android/build/outputs/apk/debug -name '*.apk' -print -quit)
+          test -n "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$APK"
+          cp "$APK" aqua-android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aqua-android
+          path: aqua-android.apk
+          if-no-files-found: error

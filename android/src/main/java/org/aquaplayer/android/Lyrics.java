@@ -81,20 +81,27 @@ final class Lyrics {
                 frames.get(frame);
                 int length = version == 4 ? syncSize(frame, 4) : ByteBuffer.wrap(frame,4,4).getInt();
                 if (length <= 0 || length > frames.remaining()) break;
-                if (new String(frame, 0, 4, StandardCharsets.US_ASCII).equals("USLT") && frame[9] == 0) {
+                String type = new String(frame, 0, 4, StandardCharsets.US_ASCII);
+                if ((type.equals("USLT") || type.equals("TXXX")) && frame[9] == 0) {
                     byte[] value = new byte[length];
                     frames.get(value);
-                    if (value.length <= 4 || (value[0] & 255) > 3) return "";
+                    int textStart = type.equals("USLT") ? 4 : 1;
+                    if (value.length <= textStart || (value[0] & 255) > 3) continue;
                     Charset[] formats = {StandardCharsets.ISO_8859_1, StandardCharsets.UTF_16,
                         StandardCharsets.UTF_16BE, StandardCharsets.UTF_8};
                     int unit = value[0] == 1 || value[0] == 2 ? 2 : 1;
-                    for (int i = 4; i + unit <= length; i += unit) {
+                    for (int i = textStart; i + unit <= length; i += unit) {
                         if (value[i] == 0 && (unit == 1 || value[i + 1] == 0)) {
+                            if (type.equals("TXXX")) {
+                                String name = new String(value, textStart, i - textStart, formats[value[0]]);
+                                if (!lyricTag(name)) break;
+                            }
                             int start = i + unit;
-                            return new String(value, start, length - start, formats[value[0]]);
+                            if (start < length)
+                                return new String(value, start, length - start, formats[value[0]]).replace("\u0000", "");
                         }
                     }
-                    return "";
+                    continue;
                 }
                 frames.position(frames.position() + length);
             }
@@ -133,11 +140,15 @@ final class Lyrics {
             int equals = tag.indexOf('=');
             if (equals > 0) {
                 String name = tag.substring(0, equals);
-                if (name.equalsIgnoreCase("LYRICS") || name.equalsIgnoreCase("UNSYNCEDLYRICS"))
+                if (lyricTag(name))
                     return tag.substring(equals + 1);
             }
             values.position(values.position() + length);
         }
         return "";
+    }
+
+    private static boolean lyricTag(String name) {
+        return name.equalsIgnoreCase("LYRICS") || name.equalsIgnoreCase("UNSYNCEDLYRICS");
     }
 }

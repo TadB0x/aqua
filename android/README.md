@@ -12,6 +12,10 @@ Start Shizuku 13 or newer, open Aqua, tap **Telegram**, and grant access when pr
 
 The source covers the Telegram package folders under Android/data and Android/media, plus the legacy Telegram and Download/Telegram folders. Start Shizuku in root mode on a rooted device to include the Telegram web edition's private cache for your Android profile. Aqua reads playable local audio from that cache on demand without writing a copy. This covers recognized audio files and some extensionless audio with detectable headers. Encrypted cache entries and incomplete downloads require Telegram.
 
+## Download
+
+[Download the APK for Android](https://github.com/TadB0x/aqua/raw/refs/heads/android/aqua-android.apk) from the `android` branch.
+
 ## Build
 
 With JDK 17, Gradle 8.9, and Android SDK platform 35 installed, run `gradle -p android assembleDebug` from the repository root. The result is a debug-signed APK. The Android APK GitHub workflow builds and uploads it on pushes to the `android` branch.
